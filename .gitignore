@@ -1,0 +1,28 @@
+# Local test runs (lualatex test.tex / test-fail.tex)
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+/*.pdf
+/*.xml
+
+# Local builds of RNV and launchers (CI builds them in a temp dir)
+/rnv
+/rnv.exe
+/rnv-wrapp
+/rnv-wrapp.cmd
+/rnv-src/
+/work/
+/bin/
+/dist/
+
+# Things the CI or the installers fetch
+/pdf_structure/
+/verapdf-installer.zip
+/verapdf-snapshot/
+/auto-install.xml
+/upd/
+/elsewhere/
