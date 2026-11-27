@@ -397,7 +397,7 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           missing=0
-          for alias in auto pdfua2 pdfua1 latexua2 latexua1 none; do
+          for alias in auto pdfua2 pdfua1 latexua2 latexua1; do
             out=$(show-pdf-tags --xml test.pdf | rnv-wrapp --schema="$alias" 2>&1 || true)
             if grep -q "I/O error" <<< "$out"; then
               echo "::error::--schema=$alias: its schema is missing from the show-pdf-tags documentation"
@@ -411,6 +411,13 @@ jobs:
               echo "::warning::--schema=$alias: no schema for it in latex3/pdf_structure/RelaxNG"
             fi
           done
+          # "none" validates nothing, as on texlive.net/showtags.
+          out=$(show-pdf-tags --xml test.pdf | rnv-wrapp --schema=none --strict)
+          echo "--schema=none: $out"
+          if [ "$out" != "SKIP: no validation (--schema=none)" ]; then
+            echo "::error::--schema=none should print SKIP and validate nothing"
+            missing=1
+          fi
           exit "$missing"
 
       # 8b. Install paths with spaces, parentheses and accents (as in

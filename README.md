@@ -128,12 +128,13 @@ Use `--path=<dir>` to read the schemas from another directory instead of the `sh
 | `pdfua1` | `document-pdf-ua1.rnc` |
 | `latexua2` | `latex-document.rnc` |
 | `latexua1` | `latex-document17.rnc` |
-| `none` | `none.rnc` |
+| `none` | none: nothing is validated, `rnv-wrapp` prints `SKIP` and exits with code 0 |
 
 Output and exit codes:
 
 * `PASS` (plus any output of `rnv`): exit code 0.
 * `FAIL:` followed by the messages of `rnv`: exit code 0 by default, so a pipeline keeps going; with `--strict`, the non-zero exit code of `rnv`.
+* `SKIP: no validation (--schema=none)`: nothing is validated; exit code 0, even with `--strict`.
 * An unknown option, an invalid alias or a missing value: an error message and exit code 1.
 * The `rnv` options `-q`, `-n <num>`, `-p`, `-c`, `-s`, `-v` and `-h` are passed through. `-v` and `-h` print the version or usage of `rnv` and exit with code 1, as `rnv` itself does; `--version` and `--help` are the wrapper's own.
 
