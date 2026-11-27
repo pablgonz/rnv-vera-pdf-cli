@@ -1,5 +1,11 @@
 $ErrorActionPreference = "Stop"
 
+# Windows PowerShell 5.1 on older systems may not offer TLS 1.2, which
+# GitHub requires (PowerShell 7 always does).
+if ($PSVersionTable.PSVersion.Major -lt 6) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+}
+
 function Show-Help {
     Write-Host "Usage: install-verapdf.ps1 --unattended | --install-dir[=<path>]"
     Write-Host ""
@@ -119,7 +125,7 @@ try {
     # Download the installer
     $DownloadUrl = "https://software.verapdf.org/dev/verapdf-installer.zip"
     $InstallerZip = Join-Path $WorkDir "verapdf-installer.zip"
-    Invoke-WebRequest -Uri $DownloadUrl -OutFile $InstallerZip
+    Invoke-WebRequest -UseBasicParsing -Uri $DownloadUrl -OutFile $InstallerZip
     Expand-Archive -Path $InstallerZip -DestinationPath (Join-Path $WorkDir "snapshot") -Force
 
     # Get the installer JAR

@@ -1,5 +1,11 @@
 $ErrorActionPreference = "Stop"
 
+# Windows PowerShell 5.1 on older systems may not offer TLS 1.2, which
+# GitHub requires (PowerShell 7 always does).
+if ($PSVersionTable.PSVersion.Major -lt 6) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+}
+
 function Show-Help {
     Write-Host "Usage: install-rnv.ps1 --unattended | --install-dir[=<path>]"
     Write-Host ""
@@ -112,10 +118,10 @@ try {
         $RepoUrl = "https://raw.githubusercontent.com/pablgonz/rnv-vera-pdf-cli/main"
         $BaseUrl = "$RepoUrl/x64_windows"
         Write-Host "Downloading rnv-wrapp and verification artifacts..."
-        Invoke-WebRequest -Uri "$BaseUrl/rnv-wrapp-windows.zip" -OutFile $ZipFile
-        Invoke-WebRequest -Uri "$BaseUrl/checksums.sha256" -OutFile $SumFile
-        Invoke-WebRequest -Uri "$BaseUrl/rnv-wrapp-windows.zip.sig" -OutFile $SigFile
-        Invoke-WebRequest -Uri "$RepoUrl/pubkey.asc" -OutFile $PubFile
+        Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/rnv-wrapp-windows.zip" -OutFile $ZipFile
+        Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/checksums.sha256" -OutFile $SumFile
+        Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/rnv-wrapp-windows.zip.sig" -OutFile $SigFile
+        Invoke-WebRequest -UseBasicParsing -Uri "$RepoUrl/pubkey.asc" -OutFile $PubFile
     }
 
     # === INTEGRITY AND SIGNATURE VERIFICATION ===

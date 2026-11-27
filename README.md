@@ -56,8 +56,8 @@ The installer picks the macOS zip by itself: one universal `rnv` for Apple silic
 Download the scripts and run them from PowerShell. `Set-ExecutionPolicy -Scope Process` only allows scripts in that PowerShell window, so nothing else on your system changes:
 
 ```powershell
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/pablgonz/rnv-vera-pdf-cli/main/install-rnv.ps1" -OutFile install-rnv.ps1
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/pablgonz/rnv-vera-pdf-cli/main/install-verapdf.ps1" -OutFile install-verapdf.ps1
+Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/pablgonz/rnv-vera-pdf-cli/main/install-rnv.ps1" -OutFile install-rnv.ps1
+Invoke-WebRequest -UseBasicParsing -Uri "https://raw.githubusercontent.com/pablgonz/rnv-vera-pdf-cli/main/install-verapdf.ps1" -OutFile install-verapdf.ps1
 Set-ExecutionPolicy -Scope Process Bypass
 .\install-rnv.ps1 --unattended
 .\install-verapdf.ps1 --unattended
