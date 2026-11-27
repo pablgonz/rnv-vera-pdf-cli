@@ -1,0 +1,366 @@
+name: Build rnv-wrapp zips (RNV 1.7.11)
+
+# RNV is frozen upstream, so its binaries are frozen too: a change to
+# the wrapper or the licenses only repackages the committed binaries.
+# A platform is recompiled only on demand (rebuild) or when its zip
+# does not exist yet.
+on:
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        description: "Recompile RNV for (otherwise repackage the committed binaries)"
+        type: choice
+        options:
+          - none
+          - all
+          - linux
+          - windows
+          - macos
+        default: none
+  push:
+    branches:
+      - main
+    paths:
+      - rnv-wrapp.lua
+      - LICENSE
+      - LICENSE-RNV
+      - .github/workflows/build.yml
+
+concurrency:
+  group: build-zips
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  RNV_VERSION: "1.7.11"
+  # Commit of the 1.7.11 tag in hartwork/rnv; the build aborts if the
+  # tag ever points somewhere else.
+  RNV_COMMIT: 6d3a5a2d271892e13a353b722ed0b0505a3f0b46
+
+jobs:
+  # 0. Decide which platforms need a fresh RNV binary
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      any: ${{ steps.plan.outputs.any }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Plan
+        id: plan
+        env:
+          REBUILD: ${{ inputs.rebuild || 'none' }}
+        run: |
+          all='[
+            {"name": "linux", "os": "ubuntu-latest", "bin": "rnv", "zip": "x64_linux/rnv-wrapp-linux.zip"},
+            {"name": "windows", "os": "windows-latest", "bin": "rnv.exe", "zip": "x64_windows/rnv-wrapp-windows.zip"},
+            {"name": "macos", "os": "macos-latest", "bin": "rnv", "zip": "macOS/rnv-wrapp-macos.zip"}
+          ]'
+          sel='[]'
+          for i in 0 1 2; do
+            p=$(jq -c ".[$i]" <<< "$all")
+            name=$(jq -r .name <<< "$p")
+            zip=$(jq -r .zip <<< "$p")
+            if [ "$REBUILD" = all ] || [ "$REBUILD" = "$name" ]; then
+              echo "$name: rebuild requested"
+            elif [ ! -f "$zip" ]; then
+              echo "$name: $zip does not exist yet, building it"
+            else
+              echo "$name: keeping the frozen binary"
+              continue
+            fi
+            sel=$(jq -c --argjson p "$p" '. + [$p]' <<< "$sel")
+          done
+          echo "matrix=$sel" >> "$GITHUB_OUTPUT"
+          if [ "$sel" = "[]" ]; then
+            echo "any=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "any=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    runs-on: ${{ matrix.os }}
+    name: Build RNV (${{ matrix.name }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+
+    steps:
+      # 1. Fetch the pinned RNV source
+      - name: Fetch RNV ${{ env.RNV_VERSION }} source
+        shell: bash
+        run: |
+          git -c core.autocrlf=false clone --quiet --depth 1 \
+            --branch "$RNV_VERSION" https://github.com/hartwork/rnv.git rnv-src
+          got=$(git -C rnv-src rev-parse HEAD)
+          if [ "$got" != "$RNV_COMMIT" ]; then
+            echo "Error: RNV $RNV_VERSION is $got, expected $RNV_COMMIT" >&2
+            exit 1
+          fi
+
+      # 2. Build RNV (Linux)
+      - name: Build RNV (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          export SOURCE_DATE_EPOCH=347241600
+          sudo apt-get update
+          sudo apt-get install -y gcc make libexpat1-dev upx-ucl binutils autoconf automake libtool
+          cd rnv-src
+          ./bootstrap
+          ./configure LDFLAGS="-static"
+          make rnv
+          strip rnv
+          upx --best rnv
+          mv rnv ..
+
+      # 2. Build RNV (Windows)
+      - name: Set up MSYS2 (Windows)
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-expat
+            mingw-w64-ucrt-x86_64-upx
+            autoconf
+            automake
+            libtool
+
+      - name: Build RNV in MSYS2 (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          export SOURCE_DATE_EPOCH=347241600
+          cd rnv-src
+          ./bootstrap
+          ./configure LDFLAGS="-static -Wl,--no-insert-timestamp"
+          make rnv.exe
+          strip rnv.exe
+          upx --best rnv.exe
+          mv rnv.exe ..
+
+      # 2. Build RNV (macOS): one universal binary (arm64 + x86_64),
+      # linked against the system libexpat (macOS has no static libc,
+      # and /usr/lib/libexpat ships with every macOS). No UPX: it
+      # breaks code signatures on macOS.
+      - name: Build RNV (macOS, universal)
+        if: runner.os == 'macOS'
+        run: |
+          export SOURCE_DATE_EPOCH=347241600 ZERO_AR_DATE=1 MACOSX_DEPLOYMENT_TARGET=11.0
+          brew install autoconf automake
+          cd rnv-src
+          ./bootstrap
+          # Apple's ranlib rejects fat objects inside .a archives, so
+          # each architecture is built on its own and then merged.
+          # x86_64 is cross-compiled on the arm64 runner; the cached
+          # answers replace the run-time tests configure cannot run.
+          for arch in arm64 x86_64; do
+            mkdir "build-$arch"
+            (
+              cd "build-$arch"
+              ../configure --disable-dependency-tracking \
+                --build=aarch64-apple-darwin --host="$arch-apple-darwin" \
+                CC="clang -arch $arch" \
+                ac_cv_func_malloc_0_nonnull=yes ac_cv_func_realloc_0_nonnull=yes \
+                ac_cv_func_strtod=yes ac_cv_func_fork_works=yes ac_cv_func_vfork_works=yes
+              make rnv
+              strip rnv
+            )
+          done
+          lipo -create build-arm64/rnv build-x86_64/rnv -output rnv
+          # Ad-hoc signature: required to run on Apple silicon.
+          codesign --force --sign - rnv
+          lipo -info rnv
+          # Only system libraries: nothing from Homebrew. Library lines
+          # are indented; the "rnv (architecture ...):" headers are not.
+          otool -L rnv
+          if otool -L rnv | grep -E '^[[:space:]]' | grep -vqE '^[[:space:]]+/(usr/lib|System)/'; then
+            echo "Error: rnv links a non-system library" >&2
+            exit 1
+          fi
+          mv rnv ..
+
+      # 3. Smoke test the fresh binary
+      - name: Smoke test RNV
+        shell: bash
+        run: |
+          bin=./${{ matrix.bin }}
+          run() { "$bin" "$@"; }
+          smoke() {
+            # "rnv -v" without a schema prints the version and exits 1.
+            out=$(run -v 2>&1 || true)
+            echo "$out"
+            grep -q "rnv version $RNV_VERSION" <<< "$out"
+            printf 'start = element a { empty }\n' > smoke.rnc
+            echo '<a/>' | run -q smoke.rnc
+            if echo '<b/>' | run -q smoke.rnc; then
+              echo "Error: rnv accepted an invalid document" >&2
+              exit 1
+            fi
+          }
+          smoke
+          # On macOS also run the x86_64 slice, when Rosetta is there.
+          if [ "$RUNNER_OS" = macOS ] && arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "== x86_64 slice"
+            run() { arch -x86_64 "$bin" "$@"; }
+            smoke
+          fi
+
+      # Unique file name per platform (linux and macos are both "rnv"),
+      # so the package job finds it whatever folder layout
+      # download-artifact uses (it skips the subfolder for a single
+      # artifact).
+      - name: Name RNV binary for upload
+        shell: bash
+        run: cp "${{ matrix.bin }}" "${{ matrix.name }}-${{ matrix.bin }}"
+
+      - name: Upload RNV binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: bin-${{ matrix.name }}
+          path: ${{ matrix.name }}-${{ matrix.bin }}
+
+  # 4. Package all zips on Linux, checksum, sign and commit once
+  package:
+    needs: build
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download fresh RNV binaries
+        if: needs.build.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: bin-*
+          path: bin
+
+      - name: Get RNV binaries
+        run: |
+          get() {
+            name=$1 bin=$2 zip=$3
+            mkdir -p "work/$name"
+            fresh=""
+            [ -d bin ] && fresh=$(find bin -type f -name "$name-$bin" | head -n 1)
+            if [ -n "$fresh" ]; then
+              echo "$name: freshly built RNV binary ($fresh)"
+              cp "$fresh" "work/$name/$bin"
+            elif [ -f "$zip" ]; then
+              echo "$name: frozen RNV binary from $zip"
+              unzip -p "$zip" "$bin" > "work/$name/$bin"
+            else
+              echo "Error: no RNV binary for $name (run this workflow with rebuild=$name)" >&2
+              exit 1
+            fi
+          }
+          get linux rnv x64_linux/rnv-wrapp-linux.zip
+          get windows rnv.exe x64_windows/rnv-wrapp-windows.zip
+          get macos rnv macOS/rnv-wrapp-macos.zip
+
+          chmod 755 work/linux/rnv
+          out=$(work/linux/rnv -v 2>&1 || true)
+          grep -q "rnv version $RNV_VERSION" <<< "$out"
+          [ "$(head -c 2 work/windows/rnv.exe)" = "MZ" ]
+          # Universal Mach-O magic
+          [ "$(head -c 4 work/macos/rnv | od -An -tx1 | tr -d ' \n')" = "cafebabe" ]
+
+      # Same bytes as the former per-OS packaging: Unix attributes,
+      # fixed timestamps, no extra fields, CRLF launcher for Windows.
+      - name: Package deterministic ZIPs
+        run: |
+          export TZ=UTC
+          mkdir -p macOS
+          # pack <work dir> <zip> <files...>
+          pack() {
+            name=$1 out=$2; shift 2
+            (
+              cd "work/$name"
+              cp ../../LICENSE ../../LICENSE-RNV .
+              chmod 644 LICENSE LICENSE-RNV
+              touch -d "1981-01-02" "$@"
+              zip -X "../../$out.new" "$@"
+            )
+            mv "$out.new" "$out"
+          }
+
+          for name in linux macos; do
+            cp rnv-wrapp.lua "work/$name/rnv-wrapp.lua"
+            cp rnv-wrapp.lua "work/$name/rnv-wrapp"
+            chmod 755 "work/$name/rnv" "work/$name/rnv-wrapp" "work/$name/rnv-wrapp.lua"
+          done
+          printf '%s\r\n' \
+            '@echo off' \
+            'where texlua >nul 2>nul' \
+            'if errorlevel 1 (' \
+            '    echo Error: texlua not found in PATH. >&2' \
+            '    echo rnv-wrapp requires a TeX Live installation with texlua available. >&2' \
+            '    exit /b 1' \
+            ')' \
+            'texlua "%~dp0rnv-wrapp.lua" %*' > work/windows/rnv-wrapp.cmd
+          cp rnv-wrapp.lua work/windows/rnv-wrapp.lua
+          chmod 755 work/windows/rnv.exe work/windows/rnv-wrapp.lua
+          chmod 644 work/windows/rnv-wrapp.cmd
+
+          pack linux x64_linux/rnv-wrapp-linux.zip rnv rnv-wrapp.lua rnv-wrapp LICENSE LICENSE-RNV
+          pack windows x64_windows/rnv-wrapp-windows.zip rnv.exe rnv-wrapp.lua rnv-wrapp.cmd LICENSE LICENSE-RNV
+          pack macos macOS/rnv-wrapp-macos.zip rnv rnv-wrapp.lua rnv-wrapp LICENSE LICENSE-RNV
+          rm -rf work bin
+
+      - name: Checksums and GPG signatures
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          echo "$GPG_PRIVATE_KEY" | gpg --batch --import
+
+          # --faked-system-time pins the signature timestamp (one day
+          # after the key's creation), so identical content always
+          # gives an identical signature.
+          for f in x64_linux/rnv-wrapp-linux.zip x64_windows/rnv-wrapp-windows.zip macOS/rnv-wrapp-macos.zip; do
+            (cd "$(dirname "$f")" && sha256sum "$(basename "$f")" > checksums.sha256)
+            echo "$GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback \
+              --faked-system-time "1790294400!" \
+              --passphrase-fd 0 --detach-sign --armor \
+              -o "$f.sig" "$f"
+          done
+
+      - name: Commit and push
+        id: commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add x64_linux x64_windows macOS
+
+          if ! git diff --cached --quiet; then
+            git commit -m "build: update rnv-wrapp zips [skip ci]"
+            git pull --rebase origin ${{ github.ref_name }}
+            git push
+          else
+            echo "No changes in the zips. Skipping commit."
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  # 5. Test the zips that were just committed
+  test:
+    needs: package
+    if: ${{ !failure() && !cancelled() && needs.package.result == 'success' }}
+    uses: ./.github/workflows/test.yml
+    with:
+      ref: ${{ needs.package.outputs.sha }}
