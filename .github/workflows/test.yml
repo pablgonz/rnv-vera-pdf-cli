@@ -392,6 +392,27 @@ jobs:
           }
           exit 0
 
+      # 8a. Every --schema alias must point to a schema that exists.
+      - name: Check every --schema alias has its schema (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: |
+          missing=0
+          for alias in auto pdfua2 pdfua1 latexua2 latexua1 none; do
+            out=$(show-pdf-tags --xml test.pdf | rnv-wrapp --schema="$alias" 2>&1 || true)
+            if grep -q "I/O error" <<< "$out"; then
+              echo "::error::--schema=$alias: its schema is missing from the show-pdf-tags documentation"
+              missing=1
+            else
+              echo "--schema=$alias: $(head -n 1 <<< "$out")"
+            fi
+            # latex3/pdf_structure is only an optional source: warn.
+            out=$(show-pdf-tags --xml test.pdf | rnv-wrapp --schema="$alias" --path=pdf_structure/RelaxNG 2>&1 || true)
+            if grep -q "I/O error" <<< "$out"; then
+              echo "::warning::--schema=$alias: no schema for it in latex3/pdf_structure/RelaxNG"
+            fi
+          done
+          exit "$missing"
+
       # 8b. Install paths with spaces, parentheses and accents (as in
       # C:\Users\Juan Pérez). Outside CI mode, so PATH is not touched.
       - name: rnv-wrapp from paths with spaces and accents (Linux/macOS)
@@ -520,4 +541,33 @@ jobs:
             exit 1
           }
           & (Join-Path $dir "rnv-wrapp.cmd") --version
+          exit $LASTEXITCODE
+
+      # 10. Windows PowerShell 5.1, the one that ships with Windows (the
+      # steps above use PowerShell 7). Outside CI mode, as users run it.
+      - name: install-rnv.ps1 with Windows PowerShell 5.1 (Windows)
+        # Runs even after an earlier failure, to report every problem at once.
+        if: runner.os == 'Windows' && !cancelled()
+        shell: powershell
+        env:
+          LOCAL_ZIP_PATH: ${{ github.workspace }}\x64_windows\rnv-wrapp-windows.zip
+        run: |
+          Write-Host "PowerShell $($PSVersionTable.PSVersion)"
+          Remove-Item Env:GITHUB_ACTIONS
+          $dir = Join-Path $env:RUNNER_TEMP "ps51 test\rnv-wrapp"
+          .\install-rnv.ps1 "--install-dir=$dir"
+          Copy-Item rnv-wrapp.lua (Join-Path $dir "rnv-wrapp.lua") -Force
+          show-pdf-tags --xml test.pdf | & (Join-Path $dir "rnv-wrapp.cmd") --strict --schema=auto
+          exit $LASTEXITCODE
+
+      - name: install-verapdf.ps1 with Windows PowerShell 5.1 (Windows)
+        # Runs even after an earlier failure, to report every problem at once.
+        if: runner.os == 'Windows' && !cancelled()
+        shell: powershell
+        run: |
+          Write-Host "PowerShell $($PSVersionTable.PSVersion)"
+          Remove-Item Env:GITHUB_ACTIONS
+          $dir = Join-Path $env:RUNNER_TEMP "ps51-verapdf"
+          .\install-verapdf.ps1 "--install-dir=$dir"
+          & (Join-Path $dir "verapdf.bat") --version
           exit $LASTEXITCODE
