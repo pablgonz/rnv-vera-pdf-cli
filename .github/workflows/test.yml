@@ -411,13 +411,6 @@ jobs:
               echo "::warning::--schema=$alias: no schema for it in latex3/pdf_structure/RelaxNG"
             fi
           done
-          # "none" validates nothing, as on texlive.net/showtags.
-          out=$(show-pdf-tags --xml test.pdf | rnv-wrapp --schema=none --strict)
-          echo "--schema=none: $out"
-          if [ "$out" != "SKIP: no validation (--schema=none)" ]; then
-            echo "::error::--schema=none should print SKIP and validate nothing"
-            missing=1
-          fi
           exit "$missing"
 
       # 8b. Install paths with spaces, parentheses and accents (as in

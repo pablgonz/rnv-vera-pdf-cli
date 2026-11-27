@@ -50,9 +50,7 @@ local valid_schemas = {
     ["pdfua2"]   = "document-pdf-ua2.rnc",
     ["pdfua1"]   = "document-pdf-ua1.rnc",
     ["latexua2"] = "latex-document.rnc",
-    ["latexua1"] = "latex-document17.rnc",
-    -- As on texlive.net/showtags: show the tags, validate nothing.
-    ["none"]     = false
+    ["latexua1"] = "latex-document17.rnc"
 }
 
 -- 3. Parser state (auto is the default)
@@ -170,8 +168,7 @@ Options
   --help            Displays this usage summary and exits.
   --schema=<alias>  Injects the corresponding validation schema same ones
                     used at https://texlive.net/showtags (default: auto).
-                    Valid options: auto, pdfua2, pdfua1, latexua2, latexua1,
-                    none (no validation: prints SKIP and exits 0).
+                    Valid options: auto, pdfua2, pdfua1, latexua2, latexua1.
   --path=<path>     Overrides the base directory where schemas are located.
   --strict          If validation fails, exits with an error code (halts processes).
                     Without this, errors are printed but it exits cleanly (code 0).
@@ -232,20 +229,9 @@ local resolved_schema = nil
 if config.schema_key and not skip_schema then
     local filename = valid_schemas[config.schema_key]
 
-    if filename == nil then
+    if not filename then
         print("ERROR: Schema alias '" .. config.schema_key .. "' is not valid.")
         os.exit(1)
-    end
-
-    if filename == false then
-        -- --schema=none: nothing to validate. A piped document is read
-        -- and dropped, so the program writing it never hits a closed
-        -- pipe.
-        if #rnv_files == 0 then
-            io.read("*a")
-        end
-        print("SKIP: no validation (--schema=none)")
-        os.exit(0)
     end
 
     local target_dir = config.path
